@@ -28,7 +28,7 @@ even its first `session` event) and writes no session file.
 - Runs one turn in the current directory (the project folder pi should edit) and resumes the session when the file exists.
 - Env: `PI_PROVIDER` (default `opencode-go`), `PI_MODEL` (default `gpt-6-luna`), `PI_TIMEOUT` (default 600s), `PI_EXTRA_ARGS`, `PI_STATUS_FILE` (default `<base>.status`), `PI_REPLY_LINES` (default 40), `PI_TMUX` (default 1; `0` disables the tmux pane).
 - Writes the event log as JSON lines, then prints the subagent's final text reply to stdout (truncated to `PI_REPLY_LINES`; a truncated reply ends with `[pi-run] reply truncated (N lines) -> <path>`). A trailing `QUESTION:` line is always printed in full.
-- The reply goes to `<base>.reply.md` (rewritten every turn); `<base>.current.log` is a symlink to the latest log (used by the watcher).
+- The reply goes to `<base>.reply.md` (rewritten every turn); `<base>.current` holds the latest log's path, one line (used by the watcher and the pane; a plain file, since Git Bash can't make real symlinks).
 - Changed-files summary on stderr (`[pi-run] changed files:`): in a git work tree, `git status --short` (max 30 lines) plus `git diff` and the untracked list saved to `<base>.<ts>.diff`; otherwise files newer than `<base>.marker` under the cwd.
 - Every run ends with `[pi-run] model=... turns=N tokens in=... out=... cost=$... duration=XmYYs` on stderr.
 - Exit `0` = done, `3` = the reply's last non-empty line starts with `QUESTION:`, `124` = timeout, other = failure. On any failure (including timeout) the best available partial reply is written to `<base>.reply.md`, printed after a `[pi-run] partial reply:` header, and a short diagnostics summary of the log goes to stderr.
@@ -39,13 +39,13 @@ even its first `session` event) and writes no session file.
 ```
 ~/.claude/skills/pi-subagent/scripts/pi-pane-view.sh <session.jsonl> [status-file]
 ```
-- Started by `pi-run.sh` in the tmux pane; you never run it yourself. Follows `<base>.current.log` across turns and never exits. It shows the prompt (without the STATUS PROTOCOL), streamed text, dimmed thinking, one line per tool call, the first `PI_VIEW_RESULT_LINES` (default 10) lines of each tool result, errors, and a finish line with exit code and usage.
+- Started by `pi-run.sh` in the tmux pane; you never run it yourself. Follows the log named in `<base>.current` across turns and never exits. It shows the prompt (without the STATUS PROTOCOL), streamed text, dimmed thinking, one line per tool call, the first `PI_VIEW_RESULT_LINES` (default 10) lines of each tool result, errors, and a finish line with exit code and usage.
 
 ```
 ~/.claude/skills/pi-subagent/scripts/pi-status-watch.sh <status-file> [poll-seconds]
 ```
 - Meant as a Monitor command. Every line is `[pi status <elapsed>] <activity>`, e.g. `[pi status 3m12s] running tests`; exits after the `[pi-run] finished` line.
-- Merges the status file with the newest `tool_execution_start` in `<base>.current.log` (`bash: <cmd>`, `write: <path>`, `edit: <path>`, `read: <path>`); the log is used once the status file has been idle for a while, so models that ignore the protocol still show activity. The log is read incrementally.
+- Merges the status file with the newest `tool_execution_start` in the log named in `<base>.current` (`bash: <cmd>`, `write: <path>`, `edit: <path>`, `read: <path>`); the log is used once the status file has been idle for a while, so models that ignore the protocol still show activity. The log is read incrementally.
 - Activity lines are rate-limited: at most one per `PI_STATUS_MIN_INTERVAL` seconds (default 30); inside a window only the newest is emitted when it opens, and the same text is never repeated. The finished line is always immediate.
 - If the log's mtime is older than `PI_STALL_SECONDS` (default 120) and the run is not finished, prints one `no log activity for <N>s` warning (re-armed when the log moves).
 - `PI_STATUS_QUIET=1` prints only the finished line and stall warnings; use it for short runs.

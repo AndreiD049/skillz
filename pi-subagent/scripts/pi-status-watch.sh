@@ -4,8 +4,8 @@
 #
 # Usage: pi-status-watch.sh <status-file> [poll-seconds (default 1)]
 #
-# Log path: <base>.current.log, where base = status path minus `.status`
-# (pi-run.sh keeps that symlink pointing at the current turn's log).
+# Log path: read from <base>.current, where base = status path minus
+# `.status` (pi-run.sh writes the current turn's log path there each turn).
 # Env: PI_STATUS_MIN_INTERVAL (default 30s between activity lines),
 #      PI_STALL_SECONDS (default 120; warn once when the log stops moving),
 #      PI_STATUS_QUIET=1 (only finished + stall lines).
@@ -18,7 +18,7 @@ import json, os, re, sys, time
 
 f, iv = sys.argv[1], float(sys.argv[2])
 base = f[:-len(".status")] if f.endswith(".status") else f
-log = base + ".current.log"
+ptr = base + ".current"   # one line: path of the current turn's log
 min_iv = float(os.environ.get("PI_STATUS_MIN_INTERVAL") or 30)
 stall_s = float(os.environ.get("PI_STALL_SECONDS") or 120)
 quiet = os.environ.get("PI_STATUS_QUIET", "") not in ("", "0")
@@ -32,7 +32,7 @@ last_status = None
 status_at = t0          # when the status file last changed
 pending = None          # newest candidate inside the rate-limit window
 offset = 0              # bytes of log already parsed
-log_target = None       # realpath of the current symlink target
+log_target = None       # log path last read from the pointer file
 latest_log = None       # (activity, monotonic time it arrived)
 warned_mtime = None
 
@@ -101,15 +101,18 @@ while True:
     # (b) log activity ------------------------------------------------------
     mtime = size = None
     fresh = False
+    log = None
     try:
-        lst = os.stat(log)
-        mtime, size = lst.st_mtime, lst.st_size
-        # A log from an earlier turn (written before this watcher started) is
-        # ignored: no activity, no stall check.
-        fresh = mtime >= wall0 - 5
-        target = os.path.realpath(log)
-        if target != log_target:    # new turn -> new log file
-            log_target, offset, latest_log = target, 0, None
+        with open(ptr, encoding="utf-8", errors="replace") as fh:
+            log = fh.readline().strip() or None
+        if log is not None:
+            if log != log_target:   # new turn -> new log file
+                log_target, offset, latest_log = log, 0, None
+            lst = os.stat(log)
+            mtime, size = lst.st_mtime, lst.st_size
+            # A log from an earlier turn (written before this watcher
+            # started) is ignored: no activity, no stall check.
+            fresh = mtime >= wall0 - 5
     except OSError:
         pass
     if not quiet and fresh and size is not None:

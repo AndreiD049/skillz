@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Live, human-readable view of a pi subagent session, meant to run in a tmux
-# pane opened by pi-run.sh. Follows <base>.current.log across turns (the
-# symlink pi-run.sh repoints each turn) and never exits on its own.
+# pane opened by pi-run.sh. Follows the log named in <base>.current across
+# turns (pi-run.sh rewrites that pointer file each turn) and never exits.
 #
 # Usage: pi-pane-view.sh <session.jsonl | base> [status-file]
 #
@@ -18,7 +18,7 @@ exec python3 - "$base" "$status" <<'PY'
 import json, os, re, sys, time
 
 base, status_f = sys.argv[1], sys.argv[2]
-link = base + ".current.log"
+ptr = base + ".current"   # pi-run.sh writes the current log's path here
 res_lines = int(os.environ.get("PI_VIEW_RESULT_LINES") or 10)
 
 RST, DIM, BOLD = "\033[0m", "\033[2m", "\033[1m"
@@ -186,7 +186,8 @@ def main():
     target, offset, t, buf = None, 0, None, b""
     while True:
         try:
-            cur = os.path.realpath(link) if os.path.lexists(link) else None
+            with open(ptr, encoding="utf-8", errors="replace") as fh:
+                cur = fh.readline().strip() or None
         except OSError:
             cur = None
         if cur and cur != target:

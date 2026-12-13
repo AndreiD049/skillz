@@ -14,7 +14,7 @@
 # Runs in the current directory. Reusing the same session file resumes the conversation.
 #
 # Files next to the session: <base>.reply.md (last reply, rewritten every turn),
-# <base>.current.log (symlink to the latest log), <base>.<ts>.diff (this turn's
+# <base>.current (one line: path of the latest log), <base>.<ts>.diff (this turn's
 # git diff + new untracked files, git repos only), <base>.marker (non-git).
 #
 # Exit codes: 0 = reply printed, 3 = reply ends with a QUESTION: line,
@@ -35,7 +35,7 @@ reply=$base.reply.md
 status=${PI_STATUS_FILE:-$base.status}
 status=$(realpath -m -- "$status")
 marker=$base.marker
-current=$base.current.log
+current=$base.current
 diff=$base.$ts.diff
 
 # Status file: the subagent overwrites it with its current activity so the
@@ -43,10 +43,15 @@ diff=$base.$ts.diff
 # the subagent's shell may not share our cwd.
 printf '%s\n' "starting" > "$status"
 
-# Point <base>.current.log at this turn's log (absolute target). Must come
-# AFTER the "starting" write: pi-pane-view.sh relies on that order to ignore
-# the previous turn's finished line.
-ln -sfn "$log" "$current" 2>/dev/null || true
+# <base>.current: one line, the absolute path of this turn's log. A plain
+# pointer file, not a symlink: Git Bash's `ln -s` copies instead of linking
+# and fails when the target doesn't exist yet. On Windows the path is written
+# in C:/... form so native Python can open it. Written atomically, and AFTER
+# the "starting" write: pi-pane-view.sh relies on that order to ignore the
+# previous turn's finished line.
+logp=$log
+if command -v cygpath >/dev/null 2>&1; then logp=$(cygpath -m -- "$log"); fi
+printf '%s\n' "$logp" > "$current.tmp" && mv -f -- "$current.tmp" "$current"
 
 # --- tmux live view ----------------------------------------------------------
 # Inside tmux (and unless PI_TMUX=0), show the session in a split pane running
