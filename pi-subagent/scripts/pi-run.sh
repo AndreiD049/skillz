@@ -8,7 +8,12 @@
 #      PI_STATUS_FILE (default <session-base>.status; the subagent writes its
 #      current activity there, one line, overwritten on every change),
 #      PI_REPLY_LINES (default 40; stdout truncation limit),
-#      PI_TMUX (default 1; 0 disables the tmux live-view pane).
+#      PI_TMUX (default 1; 0 disables the tmux live-view pane),
+#      PI_TOOLS / PI_EXCLUDE_TOOLS (pi --tools / --exclude-tools lists),
+#      PI_AUTO_APPROVE (default 0; 1 passes --auto-approve when the
+#      pi-permission-system extension is installed: in `pi -p` nobody can
+#      answer its `ask` rules, so they all deny unless auto-approved; its
+#      `deny` rules still apply), PI_STATUS_PROTOCOL (default auto).
 # Inside tmux, a split pane (pi-pane-view.sh) shows the session live; one pane
 # per session, reused across turns.
 # Runs in the current directory. Reusing the same session file resumes the conversation.
@@ -90,7 +95,40 @@ tmux_view() {
   return 0
 }
 tmux_view
-prompt+="
+
+# --- permissions -------------------------------------------------------------
+# pi-permission-system turns every `ask` into a denial in `pi -p` (no UI), and
+# that includes the status-file write below (outside the cwd). The caller
+# decides per task: PI_AUTO_APPROVE=1 approves asks (denies still deny), and
+# PI_TOOLS / PI_EXCLUDE_TOOLS limit which tools the subagent has at all.
+agent_dir=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}
+perm=0
+if grep -qs 'pi-permission-system' "$agent_dir/settings.json" .pi/settings.json; then
+  perm=1
+fi
+pi_args=()
+[[ -n ${PI_TOOLS:-} ]] && pi_args+=(--tools "$PI_TOOLS")
+[[ -n ${PI_EXCLUDE_TOOLS:-} ]] && pi_args+=(--exclude-tools "$PI_EXCLUDE_TOOLS")
+auto=0
+if [[ ${PI_AUTO_APPROVE:-0} == 1 ]]; then
+  if (( perm )); then
+    auto=1
+    pi_args+=(--auto-approve)   # a bare flag: always followed by another option
+  else
+    echo "[pi-run] PI_AUTO_APPROVE=1 ignored: pi-permission-system not installed" >&2
+  fi
+fi
+(( perm )) && echo "[pi-run] permissions: pi-permission-system, auto-approve=$( ((auto)) && echo on || echo off)" >&2
+
+# The status protocol needs a bash write outside the cwd; under the permission
+# system without auto-approve every such write is denied, so leave it out.
+proto=${PI_STATUS_PROTOCOL:-auto}
+if [[ $proto == auto ]]; then
+  proto=1
+  (( perm && !auto )) && proto=0
+fi
+
+(( proto )) && prompt+="
 
 ---
 STATUS PROTOCOL (always follow, every turn): keep a status file at
@@ -132,6 +170,7 @@ timeout --kill-after=10 "${PI_TIMEOUT:-600}" pi \
   --provider "${PI_PROVIDER:-opencode-go}" \
   --model "${PI_MODEL:-gpt-6-luna}" \
   --session "$session" \
+  "${pi_args[@]}" \
   --mode json ${PI_EXTRA_ARGS:-} \
   -p "$prompt" < /dev/null > "$log" 2>&1
 rc=$?
@@ -206,7 +245,7 @@ fi
 
 # --- reply extraction, usage line, failure diagnostics (one python call) ----
 python3 - "$log" "$reply" "$rc" "$start" "$end" <<'PY'
-import json, sys
+import json, re, sys
 
 log, replyf, rc, start, end = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5])
 
@@ -220,6 +259,8 @@ def assistant_text(msg):
                      if isinstance(p, dict) and p.get("type") == "text")
 
 agent_text = turn_text = msg_text = ""
+DENY_MARK = "requires approval, but no interactive UI is available"
+calls, denials = {}, []
 model, turns, tin, tout, cost = "", 0, 0, 0, 0.0
 types, errors, njson = [], [], 0
 unparsed = []
@@ -249,6 +290,20 @@ for line in raw.splitlines():
     njson += 1
     t = d.get("type") or ""
     types.append(t)
+    if t == "tool_execution_start":
+        calls[d.get("toolCallId")] = d
+    elif t == "tool_execution_end" and d.get("isError"):
+        res = d.get("result") or {}
+        txt = assistant_text(res) if isinstance(res, dict) else ""
+        if DENY_MARK in txt:
+            st = calls.get(d.get("toolCallId")) or {}
+            args = st.get("args") if isinstance(st.get("args"), dict) else {}
+            what = args.get("command") or args.get("path") or args.get("file_path") or ""
+            m = re.search(r"This '([^']+)' call", txt)
+            surface = m.group(1) if m else "?"
+            tool = d.get("toolName") or "tool"
+            label = tool if surface == tool else "%s (%s)" % (tool, surface)
+            denials.append("%s: %s" % (label, " ".join(str(what).split())[:120]))
     if t == "turn_end":
         turns += 1
         msg = d.get("message") or {}
@@ -293,6 +348,14 @@ with open(replyf, "w", encoding="utf-8") as fh:
 dur = max(0, end - start)
 print("[pi-run] model=%s turns=%d tokens in=%d out=%d cost=$%.4f duration=%dm%02ds"
       % (model or "unknown", turns, tin, tout, cost, dur // 60, dur % 60), file=sys.stderr)
+
+if denials:
+    print("[pi-run] permission denials: %d (asks nobody could answer in -p mode)" % len(denials),
+          file=sys.stderr)
+    for line in list(dict.fromkeys(denials))[:5]:
+        print("  " + line, file=sys.stderr)
+    print("  -> rerun with PI_AUTO_APPROVE=1 (deny rules still apply), "
+          "optionally narrowed with PI_TOOLS / PI_EXCLUDE_TOOLS", file=sys.stderr)
 
 if rc != 0:
     print("[pi-run] diagnostics:", file=sys.stderr)
