@@ -7,7 +7,10 @@
 #      PI_TIMEOUT seconds (default 600), PI_EXTRA_ARGS (extra pi flags),
 #      PI_STATUS_FILE (default <session-base>.status; the subagent writes its
 #      current activity there, one line, overwritten on every change),
-#      PI_REPLY_LINES (default 40; stdout truncation limit).
+#      PI_REPLY_LINES (default 40; stdout truncation limit),
+#      PI_TMUX (default 1; 0 disables the tmux live-view pane).
+# Inside tmux, a split pane (pi-pane-view.sh) shows the session live; one pane
+# per session, reused across turns.
 # Runs in the current directory. Reusing the same session file resumes the conversation.
 #
 # Files next to the session: <base>.reply.md (last reply, rewritten every turn),
@@ -35,13 +38,53 @@ marker=$base.marker
 current=$base.current.log
 diff=$base.$ts.diff
 
-# Point <base>.current.log at this turn's log (absolute target).
-ln -sfn "$log" "$current" 2>/dev/null || true
-
 # Status file: the subagent overwrites it with its current activity so the
 # caller can watch it (scripts/pi-status-watch.sh). Absolute path, because
 # the subagent's shell may not share our cwd.
 printf '%s\n' "starting" > "$status"
+
+# Point <base>.current.log at this turn's log (absolute target). Must come
+# AFTER the "starting" write: pi-pane-view.sh relies on that order to ignore
+# the previous turn's finished line.
+ln -sfn "$log" "$current" 2>/dev/null || true
+
+# --- tmux live view ----------------------------------------------------------
+# Inside tmux (and unless PI_TMUX=0), show the session in a split pane running
+# pi-pane-view.sh. One pane per session, reused across turns (found by the
+# pane option @pi_session). The first pane goes right of the caller's pane at
+# 50%; later ones stack vertically in that column. Focus never moves. Any
+# tmux failure is ignored: the run itself never depends on the pane.
+tmux_view() {
+  local here viewer pane pi_pane cmd
+  [[ -n ${TMUX:-} && ${PI_TMUX:-1} != 0 ]] || return 0
+  command -v tmux >/dev/null 2>&1 || return 0
+  here=${TMUX_PANE:-$(tmux display-message -p '#{pane_id}' 2>/dev/null)}
+  [[ -n $here ]] || return 0
+
+  # Already open for this session (anywhere in the server)? Keep it.
+  # Dead panes (remain-on-exit) don't count.
+  if tmux list-panes -a -F '#{pane_dead}#{@pi_session}' 2>/dev/null | grep -qxF -- "0$base"; then
+    return 0
+  fi
+
+  viewer=$(dirname -- "$(realpath -- "${BASH_SOURCE[0]}")")/pi-pane-view.sh
+  printf -v cmd '%q %q %q' "$viewer" "$base" "$status"
+
+  # Newest pi pane in the caller's window -> stack under it; else split right.
+  pi_pane=$(tmux list-panes -t "$here" -F '#{pane_dead}	#{@pi_session}	#{pane_id}' 2>/dev/null |
+    awk -F '\t' '$1 == 0 && $2 != "" { p = $3 } END { print p }')
+  if [[ -n $pi_pane ]]; then
+    pane=$(tmux split-window -d -v -t "$pi_pane" -P -F '#{pane_id}' "$cmd" 2>/dev/null)
+  else
+    pane=$(tmux split-window -d -h -l 50% -t "$here" -P -F '#{pane_id}' "$cmd" 2>/dev/null ||
+           tmux split-window -d -h -p 50 -t "$here" -P -F '#{pane_id}' "$cmd" 2>/dev/null)
+  fi
+  [[ -n $pane ]] || return 0
+  tmux set-option -p -t "$pane" @pi_session "$base" 2>/dev/null
+  tmux select-pane -t "$pane" -T "pi: ${base##*/}" 2>/dev/null
+  return 0
+}
+tmux_view
 prompt+="
 
 ---

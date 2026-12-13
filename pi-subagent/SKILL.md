@@ -26,14 +26,20 @@ even its first `session` event) and writes no session file.
 ~/.claude/skills/pi-subagent/scripts/pi-run.sh <session.jsonl> <prompt | @prompt-file> [log.jsonl]
 ```
 - Runs one turn in the current directory (the project folder pi should edit) and resumes the session when the file exists.
-- Env: `PI_PROVIDER` (default `opencode-go`), `PI_MODEL` (default `gpt-6-luna`), `PI_TIMEOUT` (default 600s), `PI_EXTRA_ARGS`, `PI_STATUS_FILE` (default `<base>.status`), `PI_REPLY_LINES` (default 40).
+- Env: `PI_PROVIDER` (default `opencode-go`), `PI_MODEL` (default `gpt-6-luna`), `PI_TIMEOUT` (default 600s), `PI_EXTRA_ARGS`, `PI_STATUS_FILE` (default `<base>.status`), `PI_REPLY_LINES` (default 40), `PI_TMUX` (default 1; `0` disables the tmux pane).
 - Writes the event log as JSON lines, then prints the subagent's final text reply to stdout (truncated to `PI_REPLY_LINES`; a truncated reply ends with `[pi-run] reply truncated (N lines) -> <path>`). A trailing `QUESTION:` line is always printed in full.
 - The reply goes to `<base>.reply.md` (rewritten every turn); `<base>.current.log` is a symlink to the latest log (used by the watcher).
 - Changed-files summary on stderr (`[pi-run] changed files:`): in a git work tree, `git status --short` (max 30 lines) plus `git diff` and the untracked list saved to `<base>.<ts>.diff`; otherwise files newer than `<base>.marker` under the cwd.
 - Every run ends with `[pi-run] model=... turns=N tokens in=... out=... cost=$... duration=XmYYs` on stderr.
 - Exit `0` = done, `3` = the reply's last non-empty line starts with `QUESTION:`, `124` = timeout, other = failure. On any failure (including timeout) the best available partial reply is written to `<base>.reply.md`, printed after a `[pi-run] partial reply:` header, and a short diagnostics summary of the log goes to stderr.
 - **Status file.** The script appends a STATUS PROTOCOL to every prompt telling the subagent to overwrite the status file with a one-line activity ("building", "running tests", "finishing up", ...) each time it switches activity. The script writes `starting` before the run and `[pi-run] finished exit=<rc>` after it.
+- **tmux live view.** When `$TMUX` is set (and `PI_TMUX` isn't `0`), the script opens a split pane running `pi-pane-view.sh` for the user to watch. The first pane goes to the right of the caller's pane at 50%; parallel sessions stack vertically in that column; focus never moves. There is one pane per session file, reused across turns (tagged with the pane option `@pi_session`). If the user closes it, the next turn opens a new one. tmux errors are ignored, and the run, reply and exit codes don't depend on the pane. It's for the user: keep using the Monitor watcher and the reply as described.
 - For long prompts, write them to a file in the scratchpad and pass `@file`, which avoids quoting problems.
+
+```
+~/.claude/skills/pi-subagent/scripts/pi-pane-view.sh <session.jsonl> [status-file]
+```
+- Started by `pi-run.sh` in the tmux pane; you never run it yourself. Follows `<base>.current.log` across turns and never exits. It shows the prompt (without the STATUS PROTOCOL), streamed text, dimmed thinking, one line per tool call, the first `PI_VIEW_RESULT_LINES` (default 10) lines of each tool result, errors, and a finish line with exit code and usage.
 
 ```
 ~/.claude/skills/pi-subagent/scripts/pi-status-watch.sh <status-file> [poll-seconds]
