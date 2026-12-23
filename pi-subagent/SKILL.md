@@ -7,6 +7,17 @@ description: Delegate a task to an external ("foreign") coding agent through the
 
 `$SCRATCH` below means the session's scratchpad directory.
 
+## Provider and model confirmation (mandatory)
+
+**Before starting any subagent process—including a smoke test—confirm the exact provider and model with the user. Never assume the CLI, script, environment, or prior session's default is acceptable.**
+
+- If the user has not explicitly specified or approved both values for this task, ask them which provider and model to use, and wait. Do not start `pi`, `pi-run.sh`, or any test run until they confirm.
+- If either value is missing, confirm the missing value too. Do not silently fill it from `PI_PROVIDER`, `PI_MODEL`, a script default, or a previous task/session.
+- Once confirmed, run with those exact values, e.g. `PI_PROVIDER=<confirmed-provider> PI_MODEL=<confirmed-model> pi-run.sh ...`. State the pair in the launch update.
+- Keep the confirmed pair for every turn in that session. If either value needs to change, get confirmation before starting the next run.
+
+The script's defaults are fallback configuration only; they are **not** user confirmation.
+
 ## The open-pipe trap (read first)
 
 `pi -p "<prompt>"` **reads stdin until EOF whenever stdin is not a TTY**. In a
@@ -26,7 +37,7 @@ even its first `session` event) and writes no session file.
 ~/.claude/skills/pi-subagent/scripts/pi-run.sh <session.jsonl> <prompt | @prompt-file> [log.jsonl]
 ```
 - Runs one turn in the current directory (the project folder pi should edit) and resumes the session when the file exists.
-- Env: `PI_PROVIDER` (default `opencode-go`), `PI_MODEL` (default `gpt-6-luna`), `PI_TIMEOUT` (default 600s), `PI_EXTRA_ARGS`, `PI_STATUS_FILE` (default `<base>.status`), `PI_REPLY_LINES` (default 40), `PI_TMUX` (default 1; `0` disables the tmux pane), `PI_TOOLS` / `PI_EXCLUDE_TOOLS` (pi's `--tools` / `--exclude-tools`), `PI_AUTO_APPROVE` (default 0), `PI_STATUS_PROTOCOL` (default `auto`). See **Permissions** below.
+- Env: `PI_PROVIDER` (script fallback `opencode-go`) and `PI_MODEL` (script fallback `gpt-6-luna`) must be set to the user-confirmed values before every new session run; never rely on these fallbacks as confirmation. Also `PI_TIMEOUT` (default 600s), `PI_EXTRA_ARGS`, `PI_STATUS_FILE` (default `<base>.status`), `PI_REPLY_LINES` (default 40), `PI_TMUX` (default 1; `0` disables the tmux pane), `PI_TOOLS` / `PI_EXCLUDE_TOOLS` (pi's `--tools` / `--exclude-tools`), `PI_AUTO_APPROVE` (default 0), `PI_STATUS_PROTOCOL` (default `auto`). See **Permissions** below.
 - Writes the event log as JSON lines, then prints the subagent's final text reply to stdout (truncated to `PI_REPLY_LINES`; a truncated reply ends with `[pi-run] reply truncated (N lines) -> <path>`). A trailing `QUESTION:` line is always printed in full.
 - The reply goes to `<base>.reply.md` (rewritten every turn); `<base>.current` holds the latest log's path, one line (used by the watcher and the pane; a plain file, since Git Bash can't make real symlinks).
 - Changed-files summary on stderr (`[pi-run] changed files:`): in a git work tree, `git status --short` (max 30 lines) plus `git diff` and the untracked list saved to `<base>.<ts>.diff`; otherwise files newer than `<base>.marker` under the cwd.
@@ -65,7 +76,7 @@ If the user has the `pi-permission-system` extension (pi-run.sh checks `settings
 
 ## Workflow
 
-1. **Setup.** Put the session file in the scratchpad, e.g. `$SCRATCH/pi_session.jsonl`. Reuse the same path for every turn so the subagent keeps its context. If the model or provider is untested, run a smoke test first: `pi-run.sh $SCRATCH/smoke.jsonl "say hi"`.
+1. **Confirm provider/model, then set up.** Before any process launch, obtain the user's explicit confirmation of the exact provider and model (see **Provider and model confirmation** above). Set `PI_PROVIDER` and `PI_MODEL` to that pair on every invocation; do not omit them and fall through to script defaults. Put the session file in the scratchpad, e.g. `$SCRATCH/pi_session.jsonl`. Reuse the same path for every turn so the subagent keeps its context. If the confirmed model or provider is untested, you may run a smoke test only after confirmation, using that same pair.
 2. **First prompt.** Include the full requirements and the output path, then add this protocol:
    > If you need clarification, end your reply with a line `QUESTION: <question>` and stop. I will resume this session with `ANSWER: <answer>`. I may later send review feedback in this same session asking for edits.
 3. **Run in the background** with `run_in_background: true` (long tasks take several minutes) and wait for the completion notification. Don't poll or sleep.
